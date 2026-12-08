@@ -3,49 +3,57 @@ SSH Vanity ed25519 key generator.
 
 <img src="https://img.icons8.com/emoji/24/000000/russia-emoji.png"/> [описание на русском](https://github.com/Aminuxer/SSH-Ed25519-VanityGen/blob/master/README.ru.md)
 
-Scripts for generate vanity OpenSSH Ed-25519 keys with your desired string *INSIDE* public key body.
-Your authorized_keys files will more readable; Comments can correlate with strings INSIDE key-body;
-Additional defend against "fake-keys".
+Scripts to generate vanity OpenSSH Ed25519 keys with your desired string *INSIDE* the public key body.
+Your authorized_keys files become more readable; comments can correlate with strings INSIDE the key body.
+
+Note: a vanity string is not a defence against look-alike keys. Anyone can generate a key with the same
+4–6 characters in seconds or minutes (see the tables below), so always compare the whole key or its
+fingerprint (`ssh-keygen -lf <file>`).
 
 ## Versions
-1). ssh_ed25519_vanity_multicpu.py - CPU-version.
-Python-3 multiprocessing version. Load only CPU cores.
+1. `ssh_ed25519_vanity_multicpu.py` — CPU version.
+   Python 3 multiprocessing version. Loads CPU cores only.
 
-2). ssh_ed25519_vanity_gpu_opencl.py - GPU-[OpenCL]-version.
-Python-3 multiprocessing + OpenCL (pyopencl) version. Load only OpenCL cores (GPU, FPGA ?).
+2. `OpenCL-GPU/ssh_ed25519_vanity_gpu_opencl.py` — GPU (OpenCL) version.
+   Python 3 multiprocessing + OpenCL (pyopencl) version. Loads OpenCL devices only (GPU, FPGA?).
 
 ## Installation and requirements
 
-##### 0). Dependencies;
+### 0. Dependencies
 
-CPU-version:  **Python 3.6+**; **python3-cryptography 2.5+**
+- CPU version: **Python 3.6+**, **cryptography 2.5+**
+- GPU version: **Python 3.12+**, **cryptography 3.1+**, **pyopencl 2026.1+**
 
-GPU-version: **Python 3.12+**; **python3-cryptography 3.1+**, **python3-pyopencl-2026.1+**;
+Install the `cryptography` package with the OS package manager or with pip:
 
-
-Install python3 package *python3-cryptography* with OS package manager or over pip3 tool.
+```bash
+sudo dnf install python3-cryptography    # Fedora / RHEL
 ```
-dnf install python3-cryptography
-or
-apt install python3-cryptography
-or 
-pip3 install python3-cryptography
+```bash
+sudo apt install python3-cryptography    # Debian / Ubuntu
+```
+```bash
+pip3 install "cryptography>=2.5"         # any OS
 ```
 
-##### 1). For GPU-OpenCL version install python3-pyopencl.
-```
-dnf install python3-opencl
-or
-apt install python3-opencl
-or 
-pip3 install python3-opencl
-```
-If your environment contain too old version, try use script **_pip-install-deps.sh**.
+### 1. For the GPU (OpenCL) version, also install pyopencl
 
-Running vanity-gen under separated user profile is good practice.
+```bash
+sudo dnf install python3-pyopencl        # Fedora / RHEL
+```
+```bash
+sudo apt install python3-pyopencl        # Debian / Ubuntu
+```
+```bash
+pip3 install "pyopencl>=2026.1"          # any OS
+```
+
+If your distribution ships versions that are too old, try `OpenCL-GPU/_pip-install-deps.sh`.
+
+Running the generator under a separate user account is good practice.
 
 #### Check versions
-```
+```bash
 # CPU-only version
 python3 -c "import sys; print('Python:', sys.version)"
 python3 -c "import cryptography; print('cryptography:', cryptography.__version__)"
@@ -54,27 +62,16 @@ python3 -c "import cryptography; print('cryptography:', cryptography.__version__
 python3 -c "import pyopencl; print('pyopencl:', pyopencl.__version__)"
 ```
 
-#### PIP-install
+## Usage
 
-```
-pip3 install "cryptography>=2.5"
-```
-
-
-For GPU:
-```
-pip3 install "pyopencl>=2026.1"
-```
-
-##### 1). Run command for generate key:
 On CPU only:
-```
+```bash
 python3 ssh_ed25519_vanity_multicpu.py User
 ```
 
 On GPU:
-```
-python3 ssh_ed25519_vanity_gpu_opencl.py User
+```bash
+python3 OpenCL-GPU/ssh_ed25519_vanity_gpu_opencl.py User
 ```
 
 Example output
@@ -101,27 +98,26 @@ Example output
 
 ## Options
 
-_-i_ : Case insensitivity.
-
-_-w_ : Workers (thread) count. By default = count of CPU cores.
-
-_-o_ : Output filename prefix for founded key(s).
-
-_--debug_ : Print HEX-seed private bytes for debug.
-
-_--patterns-file_ : Text file with patterns, one per string
+| Option | Description |
+|---|---|
+| `-i` | Case-insensitive matching. |
+| `-w N` | Number of workers (processes). Default: number of CPU cores (CPU version) or of GPUs (GPU version). |
+| `-o PREFIX` | Output file name prefix for the found key(s). |
+| `--debug` | Print the hex seed (private key bytes!) for debugging. |
+| `--patterns-file FILE` | Text file with patterns, one per line. |
 
 GPU-specific options:
 
-_--opencl-devices a,b,c_     Use specific device IDs (ignores -w)
+| Option | Description |
+|---|---|
+| `--opencl-devices a,b,c` | Use these device IDs only (`-w` is ignored). |
+| `--load-percent 1-100` | Percentage of GPU cores to use (default: 100). |
 
-_--load-percent 1-100_       % of GPU cores to use (default: 100)
+Options must be specified after the pattern or the patterns file.
 
-
-Options must be specified after pattern or pattern-file.
 Example command:
 
-```
+```bash
 python3 ssh_ed25519_vanity_multicpu.py User -w 6 -i -o user_key
 ```
 Example Output:
@@ -139,6 +135,12 @@ Example Output:
 [+] Checked keys: 1254 (avg ~1589 keys/sec)
 [+] Total time: 20s
 [+] Checked keys: 1254
+```
+
+The private key is written without a passphrase. To add one:
+
+```bash
+ssh-keygen -p -f <private-key-file>
 ```
 
 Multi-patterns example:
@@ -183,32 +185,30 @@ python3 ssh_ed25519_vanity_multicpu.py --patterns-file patterns-list.txt -o KEYS
 
 
 ##  FAQ
-* Can i specify more workers then vCPU ?
-  - Yes. You can try different variants.
+* Can I specify more workers than vCPUs?
+  - Yes. You can try different values.
 
-* Will be RegExp support added for patterns ?
-  - No. Too slow function.
+* Will regular expressions be supported in patterns?
+  - No. Too slow.
 
-* I catch issues with environment prepare.
-  - try to install pip-deps in user-profile with _pip-install-deps.sh
-  - try to make venv profile with _pip-install-deps_manual_venv.sh
-  - try use podman/docker with run-podman-gpu.sh / run-podman-cpu.sh
+* I have problems preparing the environment.
+  - Install the pip dependencies into your user profile with `OpenCL-GPU/_pip-install-deps.sh`.
+  - Make a venv with `OpenCL-GPU/_pip-install-deps_manual_venv.sh`.
+  - Use podman/docker with `OpenCL-GPU/docker-env/run-podman-gpu.sh` / `docker-env/run-podman-cpu.sh`.
 
-* How to run containers ? What difference ?
-  - OpenCL-GPU/docker-env/run-podman-gpu.sh - GPU-version. try detect container toolkit (podman/docker), GPU vendor and OS family (different glibc / opencl driver).
-    Run calculation on GPU in container. See podman images -a / podman ps -a with names 25519*gpu
-  - docker-env/run-podman-cpu.sh CPU-version, build container from Dockerfile.cpu based on python3.14-slim
-    Run calculation on CPU in container. See podman images -a / podman ps -a with names 25519*cpu
-  - docker-env/run-podman-cpu-alpine.sh CPU-version, build container from Dockerfile.cpu-alpine based on alpine-linux (musl library)
-    Run calculation on CPU in container. See podman images -a / podman ps -a with names 25519*cpu-alpine
-  This containers easy to run over sh-scripts for correct mount OpenCL-files and drivers, path mapping and file-related options.
+* How do I run the containers? What is the difference?
+  - `OpenCL-GPU/docker-env/run-podman-gpu.sh` — GPU version. Detects the container tool (podman/docker), the GPU vendor and the OS family (different glibc / OpenCL drivers) and runs the search on the GPU in a container. Images and containers are named `25519*gpu` (`podman images -a` / `podman ps -a`).
+  - `docker-env/run-podman-cpu.sh` — CPU version. Builds the image from `Dockerfile.cpu` (based on `python:3.14-slim`) and runs the search on the CPU in a container. Names: `25519*cpu`.
+  - `docker-env/run-podman-cpu-alpine.sh` — CPU version. Builds the image from `Dockerfile.cpu-alpine` (Alpine Linux, musl) and runs the search on the CPU in a container. Names: `25519*cpu-alpine`.
 
-* How fast keys checked ?
+  The shell scripts are the easiest way to run these containers: they mount the OpenCL files and drivers correctly and map paths and file options.
+
+* How fast are keys checked?
 
 ##### CPU:
 
 | Hardware | Cores used (-w) | Cores ALL | ~ keys per second |
----|---|---|---|
+|---|---|---|---|
 | Celeron 633 [env-ed25519-translation] | 1 | 1 | 33 |
 | Celeron 633 [native x86 python 3.8.10] | 1 | 1 | 261 |
 | Celeron 433 [native x86 python 3.8.10] | 1 | 1 | 275 |
@@ -230,45 +230,46 @@ python3 ssh_ed25519_vanity_multicpu.py --patterns-file patterns-list.txt -o KEYS
 ##### GPU:
 
 | Hardware | CU * WG | Cores ALL | ~ keys per second |
----|---|---|---|
+|---|---|---|---|
 | GTX 1070 | 15 * 1024 | 15360 | 2 300 000 |
 | GTX 1080 Ti | 28 * 1024 | 28672 | 3 200 000 |
-| GTX 3060 | 28 * 1024 | 28672 | ??? |
+| RTX 3060 | 28 * 1024 | 28672 | ??? |
 | RTX 5070 | 48 * 1024 | 49152 | ??? |
 | H100 NVL | 132 * 1024 | 135168 | 27 800 000 |
 | H100 PCIe | 114 * 1024 | 116736 | 24 200 000 |
 
-* How many keys need brute until found key ?
-  - You can calucate math-estimate by formula :
-     C = ( ln(1/(1‑P)) * 64^N ) / ( 45‑N )
+* How many keys must be checked to find a pattern?
+  - Estimate with this formula (N = pattern length; the pattern can start at 44 − N positions
+    of the 43 variable base64 characters):
+     C = ( ln(1/(1‑P)) * 64^N ) / ( 44‑N )
 
-     $$ C = \frac{64^{N} \ln \bigl(\frac{1}{1-P}\bigr)}{45 - N} $$
+     $$ C = \frac{64^{N} \ln \bigl(\frac{1}{1-P}\bigr)}{44 - N} $$
 
-     Table with estimated keys count for target probability:
+     Estimated number of keys for a target probability P (%):
 
 | N \ P | 50 | 90 | 99 | 99,9 |
----|---|---|---|---|
-| 2 | 66 | 219 | 439 | 658 |
-| 3 | 4326 | 14372 | 28743 | 43115 |
-| 4 | 283636 | 942219 | 1884437 | 2826656 |
-| 5 | 18606528 | 61809548 | 123619096 | 185428644 |
-| 6 | 1221351578 | 4057242121 | 8114484243 | 12171726364 |
-| 7 | 80223514188 | 266496745652 | 532993491303 | 799490236955 |
-| 8 | 5273069905545 | 17516759065535 | 35033518131070 | 52550277196607 |
-| 9 | 346850820453631 | 1152213485199650 | 2304426970399298 | 3456640455599000 |
-| 10 | 22832694009290500 | 75848567711428400 | 151697135422857000 | 227545703134289000 |
+|---|---|---|---|---|
+| 2 | 68 | 225 | 449 | 674 |
+| 3 | 4432 | 14722 | 29444 | 44167 |
+| 4 | 290727 | 965774 | 1931548 | 2897323 |
+| 5 | 19083618 | 63394408 | 126788816 | 190183224 |
+| 6 | 1253492409 | 4164011651 | 8328023302 | 12492034952 |
+| 7 | 82391717274 | 273699360399 | 547398720798 | 821098081197 |
+| 8 | 5419544069588 | 18003335706245 | 36006671412489 | 54010007118734 |
+| 9 | 356760843895163 | 1185133870491068 | 2370267740982136 | 3555401611473203 |
+| 10 | 23504243833093117 | 78079407938235053 | 156158815876470107 | 234238223814705160 |
 
 or with normalization:
 
-$$ C(N, p) = 2^{256} \left[ 1 - \exp\left( -\frac{64^N \ln \left(\frac{1}{1-p}\right)}{(45 - N) \cdot 2^{256}} \right) \right] $$
+$$ C(N, p) = 2^{256} \left[ 1 - \exp\left( -\frac{64^N \ln \left(\frac{1}{1-p}\right)}{(44 - N) \cdot 2^{256}} \right) \right] $$
 
-* My hardware too old (i686) and python too old also (3.6).
-  - Run CPU-version with --debug option for benchmark;
-  - Use seed (this data is secret !!) for generate keypair wuth **seed-2-openssh-key.py** on more fresh equipment;
+* My hardware is too old (i686) and so is my Python (3.6).
+  - Run the CPU version with the `--debug` option;
+  - Use the printed seed (this data is secret!) to generate the key pair with `seed-2-openssh-key.py` on newer hardware.
 
-* It's really 100% vibe coding ?
+* Is it really 100% vibe coding?
   - Yes. QWEN-Coder-Next 80B/3B
 
-* What's about cryprographic reliability ?
-  - Rely on Ed25519 and python3 os.urandom() quality.
+* What about cryptographic reliability?
+  - It relies on Ed25519 and the quality of Python's `os.urandom()`.
 

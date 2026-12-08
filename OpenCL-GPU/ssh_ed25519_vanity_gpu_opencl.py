@@ -30,8 +30,6 @@ import time
 import re
 import signal
 import array
-import base64
-import struct
 import ctypes
 import pyopencl as cl
 from multiprocessing import Process, Queue, Event, Array
@@ -126,56 +124,35 @@ def sanitize_filename(name):
     return re.sub(r'[^a-zA-Z0-9\-_.]', '_', name)
 
 
-def _ssh_str(b):
-    """OpenSSH wire format: uint32 length prefix + bytes."""
-    return struct.pack(">I", len(b)) + b
+"""Check a GPU match on the CPU before it is used.
 
-
-"""Build an unencrypted openssh-key-v1 ed25519 private key from seed + public key.
-
-The cryptography library cannot serialize a key from a raw (seed, pubkey)
-pair, so the OpenSSH wire format is assembled directly. Layout follows
-sshkey.c sshkey_private_to_blob2() byte-for-byte:
-
-    magic "openssh-key-v1\0"
-    string  ciphername "none"
-    string  kdfname    "none"
-    string  kdf        ""
-    uint32  number of keys (1)          <- RAW u32, not a string
-    string  public key blob
-    uint32  private section length
-    private section:
-        uint32  check                   <- random, written TWICE
-        uint32  check
-        string  keytype "ssh-ed25519"
-        string  pubkey  (32 bytes)
-        string  privkey (64 bytes: seed32 || pubkey32)
-        string  comment
-        padding bytes 1,2,3,... so the section length % 8 == 0
-
-OpenSSH stores the RFC 8032 seed and re-derives the clamped scalar from it
-at signing time, so seed32 must be the actual seed that produced pubkey32.
+The GPU result is only a candidate. A kernel bug, a miscompiled kernel or a
+flaky driver must never produce a key file whose private half does not match
+its public half, so the key pair is derived again from the seed with the
+cryptography library, compared with the public key reported by the GPU, and
+the pattern is searched again in the resulting OpenSSH public key.
 """
-def build_openssh_private_key(pubkey32, seed32, comment=b""):
-    keytype = b"ssh-ed25519"
-    public_blob = _ssh_str(keytype) + _ssh_str(pubkey32)
-    check = os.urandom(4)
-    private = (check + check
-               + _ssh_str(keytype)
-               + _ssh_str(pubkey32)
-               + _ssh_str(seed32 + pubkey32)
-               + _ssh_str(comment))
-    pad_len = 8 - (len(private) % 8)
-    private += bytes(range(1, pad_len + 1))
-    blob = (b"openssh-key-v1\x00"
-            + _ssh_str(b"none") + _ssh_str(b"none") + _ssh_str(b"")
-            + struct.pack(">I", 1)
-            + _ssh_str(public_blob) + _ssh_str(private))
-    b64 = base64.b64encode(blob).decode()
-    # ssh-keygen wraps the base64 body at 70 columns
-    b64 = "\n".join(b64[i:i + 70] for i in range(0, len(b64), 70))
-    return ("-----BEGIN OPENSSH PRIVATE KEY-----\n" + b64
-            + "\n-----END OPENSSH PRIVATE KEY-----\n")
+def verify_gpu_match(seed32, gpu_pub32, pattern, case_insensitive):
+    """Return (openssh_public_line, private_key_pem), or None on mismatch."""
+    priv = ed25519.Ed25519PrivateKey.from_private_bytes(seed32)
+    pub = priv.public_key()
+    raw = pub.public_bytes(encoding=serialization.Encoding.Raw,
+                           format=serialization.PublicFormat.Raw)
+    pub_str = pub.public_bytes(encoding=serialization.Encoding.OpenSSH,
+                               format=serialization.PublicFormat.OpenSSH).decode()
+    # Same search window as the kernel: base64 body after the fixed
+    # 25-char "AAAAC3NzaC1lZDI1NTE5AAAAI" prefix.
+    body = pub_str.split()[1][25:]
+    if case_insensitive:
+        body, pattern = body.lower(), pattern.lower()
+    if raw != gpu_pub32 or pattern not in body:
+        return None
+    pem = priv.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.OpenSSH,
+        encryption_algorithm=serialization.NoEncryption(),
+    ).decode()
+    return pub_str, pem
 
 
 """Discover all available GPU OpenCL devices across platforms."""
@@ -625,23 +602,25 @@ def generate_vanity_key(patterns, case_insensitive=False,
         pat_idx = data['pattern_idx']
         if pat_idx not in remaining:
             return  # already handled
-        remaining.discard(pat_idx)
         matched_pat = patterns[pat_idx]
         elapsed = time.monotonic() - start_time
 
         if first_printed and progress_line:
             print(f"\r{' ' * len(progress_line)}\r", end="", flush=True)
 
-        seed_bytes = bytes.fromhex(data['seed'])
-        pubkey32 = bytes.fromhex(data['pub'])
-        pub_key = ed25519.Ed25519PublicKey.from_public_bytes(pubkey32)
-
-        pub_bytes = pub_key.public_bytes(
-            encoding=serialization.Encoding.OpenSSH,
-            format=serialization.PublicFormat.OpenSSH,
-        )
-        pub_str = pub_bytes.decode()
-        priv_pem_str = build_openssh_private_key(pubkey32, seed_bytes)
+        verified = verify_gpu_match(bytes.fromhex(data['seed']),
+                                    bytes.fromhex(data['pub']),
+                                    matched_pat, case_insensitive)
+        if verified is None:
+            # Do not save it; let the workers search for this pattern again.
+            print(f"\n[!] GPU match for '{matched_pat}' failed CPU "
+                  f"verification (seed does not give the reported public "
+                  f"key or pattern) -- discarded, search continues", flush=True)
+            with found_flags.get_lock():
+                found_flags[pat_idx] = 0
+            return
+        remaining.discard(pat_idx)
+        pub_str, priv_pem_str = verified
 
         print(f"\n[+] Found match for '{matched_pat}'!", flush=True)
         print(f"[+] Public key: {pub_str} {matched_pat}", flush=True)

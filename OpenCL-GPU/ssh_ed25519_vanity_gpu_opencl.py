@@ -92,6 +92,33 @@ B64_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+
 
 # --- Helpers ------------------------------------------------------------
 
+"""Create <base> (private key, mode 0600) and <base>.pub, never overwriting.
+
+The private key file is created with O_EXCL and mode 0600 in one call, so
+it is never readable by others, not even between open() and chmod(). If
+the name is taken (two patterns that sanitize to the same name, e.g.
+"Use+" and "Use/", matched in the same second), "-1", "-2", ... is added
+to the name instead of overwriting the earlier key.
+"""
+def write_key_files(base, public_line, private_pem):
+    """Return the name actually used for the private key file."""
+    for n in range(1000):
+        name = base if n == 0 else f"{base}-{n}"
+        if os.path.exists(name + '.pub'):
+            continue
+        try:
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            continue
+        with os.fdopen(fd, 'w') as f:
+            f.write(private_pem)
+        fd = os.open(name + '.pub', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        with os.fdopen(fd, 'w') as f:
+            f.write(public_line + '\n')
+        return name
+    raise FileExistsError(f"no free file name for {base}")
+
+
 """Format seconds into human-readable duration string (dd:hh:mm:ss or shorter)."""
 def format_duration(seconds):
     """Format duration as days, hours, minutes, seconds."""
@@ -656,11 +683,8 @@ def generate_vanity_key(patterns, case_insensitive=False,
                 safe = sanitize_filename(matched_pat)
                 base = f"{output_file}-{safe}-{ts}"
                 out_dir = os.path.dirname(output_file) or '.'
-                with open(base + '.pub', 'w') as f:
-                    f.write(pub_str + ' ' + matched_pat + '\n')
-                with open(base, 'w') as f:
-                    f.write(priv_pem_str)
-                os.chmod(base, 0o600)
+                base = write_key_files(base, pub_str + ' ' + matched_pat,
+                                       priv_pem_str)
                 print(f"[+] Written: {base}.pub and {base} (mode 600)", flush=True)
                 saved = True
             except Exception as e:

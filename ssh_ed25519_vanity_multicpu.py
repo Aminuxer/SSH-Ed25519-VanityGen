@@ -47,6 +47,34 @@ except AttributeError:
 B64_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
 
 
+def write_key_files(base: str, public_line: str, private_pem: str) -> str:
+    """Create <base> (private key, mode 0600) and <base>.pub, never overwriting.
+
+    The private key file is created with O_EXCL and mode 0600 in one call,
+    so it is never readable by others, not even between open() and chmod().
+    If the name is taken (two patterns that sanitize to the same name, e.g.
+    "Use+" and "Use/", matched in the same second), "-1", "-2", ... is added
+    to the name instead of overwriting the earlier key.
+
+    Returns the name actually used for the private key file.
+    """
+    for n in range(1000):
+        name = base if n == 0 else f"{base}-{n}"
+        if os.path.exists(name + '.pub'):
+            continue
+        try:
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            continue
+        with os.fdopen(fd, 'w') as f:
+            f.write(private_pem)
+        fd = os.open(name + '.pub', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        with os.fdopen(fd, 'w') as f:
+            f.write(public_line + '\n')
+        return name
+    raise FileExistsError(f"no free file name for {base}")
+
+
 def format_duration(seconds: float) -> str:
     """Format duration as days, hours, minutes, seconds"""
     if seconds < 0:
@@ -298,11 +326,8 @@ def generate_vanity_key(patterns: List[str], case_insensitive: bool = False,
                             if not os.access(output_dir, os.W_OK):
                                 raise PermissionError(f"Cannot write to directory: {output_dir}")
 
-                            with open(base_name + '.pub', 'w') as f:
-                                f.write(public_str + ' '+ matched_pat + '\n')
-                            with open(base_name, 'w') as f:
-                                f.write(private_pem_mod)
-                            os.chmod(base_name, 0o600)
+                            base_name = write_key_files(base_name, public_str + ' ' + matched_pat,
+                                                        private_pem_mod)
                             print(f"[+] Written: {base_name}.pub and {base_name} (mode 600)")
                             saved_successfully = True
                         except Exception as e:

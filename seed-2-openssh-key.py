@@ -66,19 +66,27 @@ def main():
                 print(f"Error: cannot write to directory: {output_dir}", file=sys.stderr)
                 sys.exit(1)
 
+            # Never overwrite an existing key; create the private key file
+            # with mode 0600 in one call (O_EXCL), like ssh-keygen does.
+            for path in (output_file, output_file + '.pub'):
+                if os.path.exists(path):
+                    print(f"Error: {path} already exists, not overwriting", file=sys.stderr)
+                    sys.exit(1)
+
             try:
-                with open(output_file + '.pub', 'w') as f:
-                    f.write(public_str + '\n')
+                fd = os.open(output_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, 'w') as f:
+                    f.write(private_pem.decode())
             except (IOError, OSError) as e:
-                print(f"Error: failed to write public key file: {output_file}.pub - {e}", file=sys.stderr)
+                print(f"Error: failed to write private key file: {output_file} - {e}", file=sys.stderr)
                 sys.exit(1)
 
             try:
-                with open(output_file, 'w') as f:
-                    f.write(private_pem.decode())
-                os.chmod(output_file, 0o600)
+                fd = os.open(output_file + '.pub', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+                with os.fdopen(fd, 'w') as f:
+                    f.write(public_str + '\n')
             except (IOError, OSError) as e:
-                print(f"Error: failed to write private key file: {output_file} - {e}", file=sys.stderr)
+                print(f"Error: failed to write public key file: {output_file}.pub - {e}", file=sys.stderr)
                 sys.exit(1)
 
             print(f"Written: {output_file}.pub", file=sys.stderr)

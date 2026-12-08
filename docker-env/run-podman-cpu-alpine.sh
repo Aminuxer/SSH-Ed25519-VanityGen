@@ -200,6 +200,7 @@ main() {
     final_args+=("$@")
 
     exec $CONTAINER_TOOL run \
+        --rm \
         --name ssh-25519-vanity-cpu-alpine \
         --read-only \
         --tmpfs /tmp \

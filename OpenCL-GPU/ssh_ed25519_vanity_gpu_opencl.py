@@ -701,7 +701,7 @@ def generate_vanity_key(patterns, case_insensitive=False,
             now = time.monotonic()
             live = [s for s in slots
                     if s.status in (_GpuSlot.LAUNCHING, _GpuSlot.RUNNING)]
-            if not live:
+            if not live and not any(s.status == _GpuSlot.RETRY for s in slots):
                 break  # every GPU is dead or the global stop is set
 
             # -- Drain messages from live workers -------------------------
@@ -736,8 +736,10 @@ def generate_vanity_key(patterns, case_insensitive=False,
                 # Fast path: the worker process is already gone (killed,
                 # OOM, crash) and its queue is drained -- no point waiting
                 # out the full heartbeat timeout.
+                # (Queue.empty(), not qsize(): qsize() raises
+                # NotImplementedError on macOS.)
                 if (slot.proc is not None and not slot.proc.is_alive()
-                        and not slot.queue.qsize()):
+                        and slot.queue.empty()):
                     mark_slot_dead(slot, "worker process terminated "
                                          "unexpectedly (no message)")
                     continue
@@ -788,7 +790,8 @@ def generate_vanity_key(patterns, case_insensitive=False,
                 last_prog_time = now
 
             if not any(True for s in slots
-                       if s.status in (_GpuSlot.LAUNCHING, _GpuSlot.RUNNING)):
+                       if s.status in (_GpuSlot.LAUNCHING, _GpuSlot.RUNNING,
+                                       _GpuSlot.RETRY)):
                 break
 
             time.sleep(0.1)

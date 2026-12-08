@@ -70,7 +70,9 @@ __kernel void vanity_search(
     __global int* matchCount          // atomic match counter, host resets to 0 per batch
 ) {
     int idx = (int)get_global_id(0);
-    if (idx >= numSeeds) return;
+    // No early return here: every work-item must reach the barriers of the
+    // batched inverse below. The host always launches exactly numSeeds
+    // work-items, a multiple of the workgroup size (32).
     int lid = (int)get_local_id(0);  // 0..31 (workgroup size is 32)
 
     // -- Load seed (256-bit LE) -----------------------------------------
@@ -151,18 +153,26 @@ __kernel void vanity_search(
     Plg[lid][2] = Zlg[lid][2];
     Plg[lid][3] = Zlg[lid][3];
     for (int s = 1; s < 32; s <<= 1) {
+        // Lane lid reads slot lid-s, which lane lid-s overwrites in the
+        // same step: all reads must finish before any write (barrier).
+        ulong R[4];
         barrier(CLK_LOCAL_MEM_FENCE);
         if (lid >= s) {
-            ulong A[4], B[4], R[4];
+            ulong A[4], B[4];
             A[0] = Plg[lid - s][0]; A[1] = Plg[lid - s][1];
             A[2] = Plg[lid - s][2]; A[3] = Plg[lid - s][3];
             B[0] = Plg[lid][0];     B[1] = Plg[lid][1];
             B[2] = Plg[lid][2];     B[3] = Plg[lid][3];
             mul_mod_p(A, B, R);
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+        if (lid >= s) {
             Plg[lid][0] = R[0]; Plg[lid][1] = R[1];
             Plg[lid][2] = R[2]; Plg[lid][3] = R[3];
         }
     }
+
+    barrier(CLK_LOCAL_MEM_FENCE);  // P[31] below is written by lane 31
 
     // 4b. Fermat T = P[31]^(p-2), exponent chain split across the 32 lanes.
     {
@@ -194,14 +204,20 @@ __kernel void vanity_search(
 
     // 4c. Inclusive product of V: V[31] = T = P[31]^(p-2)
     for (int s = 1; s < 32; s <<= 1) {
+        // Lane lid reads slot lid-s, which lane lid-s overwrites in the
+        // same step: all reads must finish before any write (barrier).
+        ulong R[4];
         barrier(CLK_LOCAL_MEM_FENCE);
         if (lid >= s) {
-            ulong A[4], B[4], R[4];
+            ulong A[4], B[4];
             A[0] = Vlg[lid - s][0]; A[1] = Vlg[lid - s][1];
             A[2] = Vlg[lid - s][2]; A[3] = Vlg[lid - s][3];
             B[0] = Vlg[lid][0];     B[1] = Vlg[lid][1];
             B[2] = Vlg[lid][2];     B[3] = Vlg[lid][3];
             mul_mod_p(A, B, R);
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+        if (lid >= s) {
             Vlg[lid][0] = R[0]; Vlg[lid][1] = R[1];
             Vlg[lid][2] = R[2]; Vlg[lid][3] = R[3];
         }
@@ -214,14 +230,20 @@ __kernel void vanity_search(
     Qlg[lid][2] = Zlg[lid][2];
     Qlg[lid][3] = Zlg[lid][3];
     for (int s = 1; s < 32; s <<= 1) {
+        // Lane lid reads slot lid+s, which lane lid+s overwrites in the
+        // same step: all reads must finish before any write (barrier).
+        ulong R[4];
         barrier(CLK_LOCAL_MEM_FENCE);
         if (lid + s <= 31) {
-            ulong A[4], B[4], R[4];
+            ulong A[4], B[4];
             A[0] = Qlg[lid + s][0]; A[1] = Qlg[lid + s][1];
             A[2] = Qlg[lid + s][2]; A[3] = Qlg[lid + s][3];
             B[0] = Qlg[lid][0];     B[1] = Qlg[lid][1];
             B[2] = Qlg[lid][2];     B[3] = Qlg[lid][3];
             mul_mod_p(A, B, R);
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+        if (lid + s <= 31) {
             Qlg[lid][0] = R[0]; Qlg[lid][1] = R[1];
             Qlg[lid][2] = R[2]; Qlg[lid][3] = R[3];
         }

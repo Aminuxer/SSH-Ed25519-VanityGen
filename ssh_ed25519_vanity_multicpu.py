@@ -84,13 +84,9 @@ def sanitize_filename(name: str) -> str:
 
 
 def worker_loop(patterns: List[str], case_insensitive: bool, result_queue, stop_event, progress_queue, debug_mode: bool):
-    """Worker process that generates keys sequentially from a random starting seed"""
-    # Initialization: one truly random seed per worker
-    current_seed_int = int.from_bytes(os.urandom(32), 'big')
-    max_seed = (1 << 256) - 1  # 2^256 - 1
-
-    if debug_mode:
-        print(f"      CPU init seed (hex): {hex(current_seed_int)}")
+    """Worker process that checks keys made from fresh random seeds"""
+    # Every candidate gets its own seed from os.urandom() (see below), so
+    # there is no per-worker starting seed to initialize or print.
 
     pat_checks = [(p, p.lower() if case_insensitive else p) for p in patterns]
     iterations = 0
@@ -98,9 +94,12 @@ def worker_loop(patterns: List[str], case_insensitive: bool, result_queue, stop_
 
     while not stop_event.is_set():
         try:
-            # Sequential seed increment (faster than os.urandom)
-            current_seed_int = (current_seed_int + 1) & max_seed
-            seed_bytes = current_seed_int.to_bytes(32, 'big')
+            # Fresh random seed for every candidate. With sequential seeds
+            # (start + 1, + 2, ...) all keys found by one worker in a run are
+            # related: whoever gets one private key recovers the others by
+            # trying nearby seeds. os.urandom(32) costs next to nothing
+            # compared to the key derivation below.
+            seed_bytes = os.urandom(32)
 
             # Generate ED25519 key from seed
             private_key = ed25519.Ed25519PrivateKey.from_private_bytes(seed_bytes)

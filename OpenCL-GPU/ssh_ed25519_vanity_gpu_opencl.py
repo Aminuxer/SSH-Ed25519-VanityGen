@@ -311,6 +311,12 @@ def worker_gpu(device_idx, patterns, case_insensitive,
         cl.enqueue_copy(queue, b, zeros4, is_blocking=True)
 
     count_host = [array.array('i', [0]) for _ in range(3)]
+    # The kernel increments every seed in place, so two keys found by the
+    # same work-item would be seed and seed+k. After each key handed out the
+    # seeds are replaced with fresh random ones (seed_gen counts that), and
+    # matches from batches launched with the old seeds are not used.
+    seed_gen = 0
+    slot_gen = [0, 0, 0]  # seed_gen at launch, per ring slot
 
     iterations = 0
     n_batches = 0
@@ -347,6 +353,7 @@ def worker_gpu(device_idx, patterns, case_insensitive,
             evt = cl.enqueue_copy(queue, count_host[idx], count_bufs[idx],
                                   is_blocking=False)
             evt_ring[idx] = evt
+            slot_gen[idx] = seed_gen
             if prof:
                 prof_acc[0] += time.monotonic() - _t
 
@@ -380,6 +387,8 @@ def worker_gpu(device_idx, patterns, case_insensitive,
                         pat_idx = int.from_bytes(entry[64:68], 'little')
                         if pat_idx >= pat_count:
                             continue  # defensive: never happens
+                        if slot_gen[proc_idx] != seed_gen:
+                            continue  # launched before the last reseed
                         with found_flags.get_lock():
                             if found_flags[pat_idx] != 0:
                                 continue  # another worker got it first
@@ -400,6 +409,13 @@ def worker_gpu(device_idx, patterns, case_insensitive,
                             'pub': entry[32:64].hex(),
                             'iterations': iterations,
                         }))
+                        # Fresh seeds for everything launched from now on.
+                        # Queue order puts the copy after the batches still
+                        # in flight; their matches are skipped (slot_gen).
+                        seed_gen += 1
+                        cl.enqueue_copy(queue, seeds_buf,
+                                        os.urandom(batch_size * 32),
+                                        is_blocking=True)
                     # Reset the consumed counter. Rare (only on match):
                     # the 4-byte H2D enqueue stalls ~7ms on this driver
                     # while a kernel is in flight, so it must NOT run

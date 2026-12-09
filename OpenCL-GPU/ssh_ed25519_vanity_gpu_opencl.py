@@ -126,11 +126,7 @@ def sanitize_filename(name):
 
 """Check a GPU match on the CPU before it is used.
 
-The GPU result is only a candidate. A kernel bug, a miscompiled kernel or a
-flaky driver must never produce a key file whose private half does not match
-its public half, so the key pair is derived again from the seed with the
-cryptography library, compared with the public key reported by the GPU, and
-the pattern is searched again in the resulting OpenSSH public key.
+The GPU result candidate verifacation over hazmat.ed25519.
 """
 def verify_gpu_match(seed32, gpu_pub32, pattern, case_insensitive):
     """Return (openssh_public_line, private_key_pem), or None on mismatch."""

@@ -98,7 +98,9 @@ def format_duration(seconds: float) -> str:
 
 def validate_pattern(pattern: str) -> bool:
     """Check if pattern contains only valid Base64 characters"""
-    if len(pattern) > 44:
+    # The searchable part of the key is 43 base64 chars (68 minus the fixed
+    # 25-char "AAAAC3NzaC1lZDI1NTE5AAAAI" prefix).
+    if not 0 < len(pattern) <= 43:
         return False
     for char in pattern:
         if char not in B64_CHARS:
@@ -111,6 +113,18 @@ def sanitize_filename(name: str) -> str:
     return re.sub(r'[^a-zA-Z0-9\-_.]', '_', name)
 
 
+# Shared mp.Array of "pattern already found" flags (1 = found), set in each
+# worker process by worker_entry(), like a Pool initializer.
+_found_flags = None
+
+
+def worker_entry(found_flags, *args):
+    """Process entry point: keep the shared found flags, then run worker_loop()"""
+    global _found_flags
+    _found_flags = found_flags
+    worker_loop(*args)
+
+
 def worker_loop(patterns: List[str], case_insensitive: bool, result_queue, stop_event, progress_queue, debug_mode: bool):
     """Worker process that checks keys made from fresh random seeds"""
     # Every candidate gets its own seed from os.urandom() (see below), so
@@ -119,6 +133,9 @@ def worker_loop(patterns: List[str], case_insensitive: bool, result_queue, stop_
     pat_checks = [(p, p.lower() if case_insensitive else p) for p in patterns]
     iterations = 0
     last_progress_time = _time_func()
+    # Patterns still searched; found ones are dropped (see _found_flags below)
+    active_checks = pat_checks
+    keys_checked = 0  # unlike `iterations`, never reset
 
     while not stop_event.is_set():
         try:
@@ -148,14 +165,21 @@ def worker_loop(patterns: List[str], case_insensitive: bool, result_queue, stop_
 
             iterations += 1
 
-            # Check against all patterns
+            # Every 1024 keys: stop checking patterns that are already found
+            # (by this or another worker). Otherwise a short pattern keeps
+            # matching and floods the result queue for the rest of the run.
+            keys_checked += 1
+            if keys_checked & 1023 == 0:
+                active_checks = [c for i, c in enumerate(pat_checks) if not _found_flags[i]]
+
+            # Check against the patterns that are not found yet
             matched_pattern = None
             if len(pubkey_b64) > variable_part_start:
                 search_str = pubkey_b64[variable_part_start:].lower() if case_insensitive else pubkey_b64[variable_part_start:]
             else:
                 search_str = pubkey_b64.lower() if case_insensitive else pubkey_b64
 
-            for pat, pat_chk in pat_checks:
+            for pat, pat_chk in active_checks:
                 if pat_chk in search_str:
                     matched_pattern = pat
                     break
@@ -222,13 +246,14 @@ def generate_vanity_key(patterns: List[str], case_insensitive: bool = False,
     result_queue = mp.Queue()
     stop_event = mp.Event()
     progress_queue = mp.Queue()
+    found_flags = mp.Array('b', len(patterns))  # 1 = pattern already found
     # seed_queue completely removed
 
     # Start worker processes
     workers = []
     for _ in range(num_workers):
         # seed_queue removed from arguments
-        p = mp.Process(target=worker_loop, args=(patterns, case_insensitive, result_queue, stop_event, progress_queue, debug_mode))
+        p = mp.Process(target=worker_entry, args=(found_flags, patterns, case_insensitive, result_queue, stop_event, progress_queue, debug_mode))
         p.start()
         workers.append(p)
 
@@ -281,6 +306,7 @@ def generate_vanity_key(patterns: List[str], case_insensitive: bool = False,
                 matched_pat, public_str, seed_hex = data
                 if matched_pat in remaining:
                     remaining.remove(matched_pat)
+                    found_flags[patterns.index(matched_pat)] = 1
 
                     # Clear progress line
                     if first_progress_printed and current_progress_line:
@@ -451,6 +477,19 @@ if __name__ == "__main__":
     else:
         print("[-] No pattern or patterns-file provided")
         sys.exit(1)
+
+    # Drop duplicates. With -i, "User" and "USER" are the same pattern: the
+    # second one would never be reported as found and the search would
+    # never end.
+    unique_patterns, seen = [], set()
+    for p in valid_patterns:
+        key = p.lower() if case_insensitive else p
+        if key in seen:
+            print(f"[-] Warning: Skipping duplicate pattern: '{p}'")
+            continue
+        seen.add(key)
+        unique_patterns.append(p)
+    valid_patterns = unique_patterns
 
     # Preliminary check of output directory
     if output_file:

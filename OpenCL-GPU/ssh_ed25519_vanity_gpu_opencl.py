@@ -137,10 +137,12 @@ def format_duration(seconds):
     return " ".join(parts)
 
 
-"""Validate vanity pattern: length 2-30, base64 chars only."""
+"""Validate vanity pattern: length 1-32, base64 chars only."""
 def validate_pattern(pattern):
     """Check pattern contains only valid Base64 characters."""
-    if len(pattern) > 44:
+    # The kernel keeps each pattern in a 32-byte slot; a longer one would
+    # shift every following pattern.
+    if not 0 < len(pattern) <= 32:
         return False
     return all(c in B64_CHARS for c in pattern)
 
@@ -323,6 +325,17 @@ def worker_gpu(device_idx, patterns, case_insensitive,
     last_prog_iter = 0
     last_prog_put = time.monotonic()
     evt_ring = [None, None, None]  # counter D2H event per ring slot
+    # Patterns in the kernel's table (indexes into `patterns`). Found ones
+    # are removed so they stop producing matches; each ring slot remembers
+    # the table it was launched with to map the kernel's pattern index back.
+    active = list(range(pat_count))
+    slot_active = [active, active, active]
+
+    def upload_patterns(act):
+        pb = b''.join(bytes(pat_bytes[i * 32:(i + 1) * 32]) for i in act)
+        pl = bytes(pat_lens[i] for i in act)
+        cl.enqueue_copy(queue, pat_bytes_buf, pb, is_blocking=True)
+        cl.enqueue_copy(queue, pat_lens_buf, pl, is_blocking=True)
 
     # Optional per-phase timing (VANTITY_PROFILE=1): printed every
     # 500 batches as averages in microseconds.
@@ -337,6 +350,14 @@ def worker_gpu(device_idx, patterns, case_insensitive,
                 os._exit(0)
 
             idx = n_batches % 3
+            if n_batches % 16 == 0:
+                act = [i for i in range(pat_count) if found_flags[i] == 0]
+                if act and act != active:
+                    # Queue order: the batches in flight still read the
+                    # old table, which slot_active keeps for them.
+                    upload_patterns(act)
+                    active = act
+            slot_active[idx] = active
             if prof:
                 _t = time.monotonic()
             # -- 1. Launch kernel (batch N) + 4-byte counter D2H --------
@@ -344,7 +365,7 @@ def worker_gpu(device_idx, patterns, case_insensitive,
                 seeds_buf,
                 ctypes.c_int32(batch_size),
                 pat_bytes_buf, pat_lens_buf, pat_ci_buf,
-                ctypes.c_int32(pat_count),
+                ctypes.c_int32(len(active)),
                 results_buf, pubkey_buf,
                 found_bufs[idx], count_bufs[idx],
             )
@@ -384,7 +405,8 @@ def worker_gpu(device_idx, patterns, case_insensitive,
                         gpu_dead("found-entries D2H wait timeout")
                     for k in range(n_matches):
                         entry = found_host[k * 68:(k + 1) * 68]
-                        pat_idx = int.from_bytes(entry[64:68], 'little')
+                        pat_idx = slot_active[proc_idx][
+                            int.from_bytes(entry[64:68], 'little')]
                         if pat_idx >= pat_count:
                             continue  # defensive: never happens
                         if slot_gen[proc_idx] != seed_gen:
@@ -918,6 +940,19 @@ def main():
     else:
         print("[-] No pattern or patterns-file provided")
         sys.exit(1)
+
+    # Drop duplicates. With -i, "User" and "USER" are the same pattern: the
+    # second one would never be reported as found and the search would
+    # never end.
+    unique_patterns, seen = [], set()
+    for p in valid_patterns:
+        key = p.lower() if case_insensitive else p
+        if key in seen:
+            print(f"[-] Warning: Skipping duplicate pattern: '{p}'")
+            continue
+        seen.add(key)
+        unique_patterns.append(p)
+    valid_patterns = unique_patterns
 
     # Output dir check
     if output_file:

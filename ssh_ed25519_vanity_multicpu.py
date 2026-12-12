@@ -98,9 +98,12 @@ def format_duration(seconds: float) -> str:
 
 def validate_pattern(pattern: str) -> bool:
     """Check if pattern contains only valid Base64 characters"""
-    # The searchable part of the key is 43 base64 chars (68 minus the fixed
-    # 25-char "AAAAC3NzaC1lZDI1NTE5AAAAI" prefix).
-    if not 0 < len(pattern) <= 43:
+    # Unified limit with the GPU version: the OpenCL kernel keeps each
+    # pattern in a 32-byte slot, so patterns longer than 32 chars cannot be
+    # searched there. The CPU search window itself is 43 base64 chars (68
+    # minus the fixed 25-char "AAAAC3NzaC1lZDI1NTE5AAAAI" prefix), but both
+    # generators must accept the same pattern set, so 32 is the common limit.
+    if not 0 < len(pattern) <= 32:
         return False
     for char in pattern:
         if char not in B64_CHARS:
@@ -510,4 +513,3 @@ if __name__ == "__main__":
             total_iterations = 1
         print(f"[+] Total time: {format_duration(duration)}")
         print(f"[+] Checked keys: {total_iterations:,}")
-

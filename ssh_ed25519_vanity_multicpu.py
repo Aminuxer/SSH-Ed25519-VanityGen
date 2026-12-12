@@ -4,7 +4,7 @@
      Ed-25519 SSH Vanity Key Generator [Multi CPU thread, FAST]
      100% AI-Generated: QWEN-Coder-Next 80B/3B
      Inspired by Aminuxer     https://github.com/Aminuxer/SSH-Ed25519-VanityGen
-     Version 2026-08-12--N-CPU
+     Version 2026-12-12--N-CPU-pre
 
 Usage:
     python3 ssh_ed25519_vanity_multicpu.py <pattern> [-i] [-w <workers>] [-o output_file] [--debug]
